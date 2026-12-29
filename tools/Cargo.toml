@@ -19,3 +19,5 @@ dream-research = { path = "../core/research" }
 dream-http = { path = "../core/http" }
 dream-browser = { path = "./browser" }
 dream-computer = { path = "./computer" }
+ignore.workspace = true
+similar.workspace = true

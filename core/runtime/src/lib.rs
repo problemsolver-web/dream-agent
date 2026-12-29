@@ -27,7 +27,9 @@ use dream_memory::{AttemptRecord, MemoryStore};
 use dream_orchestrator::{Coordinator, ReviewVerdict, Reviewer};
 use dream_permissions::{Mode, PermissionEngine, Policy};
 use dream_providers::{chat_with_fallback, ChatMessage, ChatRequest, Provider};
-use dream_reasoning::{IntelligenceRouter, Planner, RouterConfig, TaskType};
+use dream_reasoning::{
+    DoomLoopDetector, DoomVerdict, IntelligenceRouter, Planner, RouterConfig, TaskType,
+};
 use dream_sessions::{new_session, SessionStatus, SessionStore};
 use dream_tools::{ToolContext, ToolRegistry, ToolResult};
 use serde::{Deserialize, Serialize};
@@ -603,6 +605,7 @@ impl AgentRuntime {
         let mut failed_step_ids: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let retry_policy = self.config.retry_policy;
+        let mut doom = DoomLoopDetector::new();
 
         for step in &ordered_steps {
             let step = step.clone();
@@ -618,6 +621,25 @@ impl AgentRuntime {
                     description: step.description.clone(),
                     success: false,
                     output: "skipped: a dependency failed".to_string(),
+                    evidence_count: 0,
+                    attempts: 0,
+                    skipped: true,
+                });
+                failed_step_ids.insert(step.id.clone());
+                continue;
+            }
+            // Doom-loop guard: identical tool+args oscillating in
+            // the plan burns budget without progress. 4th in a
+            // 6-step window fails the step without executing.
+            if step.tool != "none"
+                && doom.record(&step.tool, &step.args.to_string()) == DoomVerdict::Trip
+            {
+                reports.push(StepReport {
+                    step_id: step.id.clone(),
+                    description: step.description.clone(),
+                    success: false,
+                    output: "doom-loop circuit breaker: identical tool call repeated in window"
+                        .to_string(),
                     evidence_count: 0,
                     attempts: 0,
                     skipped: true,
