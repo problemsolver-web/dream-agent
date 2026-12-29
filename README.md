@@ -223,7 +223,7 @@ dream-agent/
 ├── workflows/    example workflows
 ├── benchmarks/   public suite + results (P8)
 ├── scripts/      install.sh (P8)
-├── security/     see docs/SECURITY.md
+├── security/     see SECURITY.md
 ├── tests/        workspace test notes
 └── docs/         architecture · security · roadmap · tools · model router · voice · vision · creative · scheduling · remote · analysis · benchmarks · audit
 ```

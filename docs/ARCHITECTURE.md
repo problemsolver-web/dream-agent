@@ -132,9 +132,9 @@ access. All sensitive operations go through Rust-controlled
 capability interfaces. Also, Lua sandboxing alone is not equivalent
 to OS-level isolation.
 
-Phase 1 status: the loader and capability validation are implemented
-(`runtimes/lua`); execution via mlua lands in Phase 5. The loader
-rejects any skill requesting a capability outside the allowlist
+Status: the loader, capability validation and execution via mlua
+are implemented in `runtimes/lua` (see [SKILLS.md](SKILLS.md)). The
+loader rejects any skill requesting a capability outside the allowlist
 (`list_files`, `read_file`, `calculator`).
 
 ## Other languages
