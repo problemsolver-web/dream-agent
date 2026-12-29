@@ -1,0 +1,12 @@
+Dream Agent
+Copyright 2026 Shaimum Chowdhury (problemsolver-web)
+Licensed under the MIT License (see LICENSE).
+
+Third-party components adopted 2026-12-29:
+
+- ignore (https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore)
+  Copyright Andrew Gallant. Licensed under MIT OR Unlicense.
+- similar (https://github.com/mitsuhiko/similar)
+  Copyright Armin Ronacher. Licensed under Apache License 2.0.
+
+Full dependency licenses are in Cargo.lock / each crate's package.

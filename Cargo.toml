@@ -64,6 +64,11 @@ wasmtime = "52"
 axum = { version = "0.8", features = ["json"] }
 tower-http = { version = "0.6", features = ["cors"] }
 tokio-stream = "0.1"
+# OSS adoption wave 2026-12-29 (docs/OSS-ADOPTION.md):
+# ignore = ripgrep's gitignore-aware walker (MIT OR Unlicense),
+# similar = unified diff (Apache-2.0). Attribution in NOTICE.
+ignore = "0.4"
+similar = "2"
 
 [profile.dev]
 debug = false

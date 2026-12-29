@@ -21,6 +21,7 @@
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// The kind of work a step needs. The router keys off this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1010,6 +1011,59 @@ pub fn benchmark_providers(outcomes: &[RunOutcome]) -> Vec<ProviderStats> {
     stats
 }
 
+/// Doom-loop detector (adoption wave 2026-12-29, OpenCode-style
+/// idea reimplemented; docs/OSS-ADOPTION.md). Oscillation
+/// A-B-A-B evades consecutive-repeat checks and burns the whole
+/// step budget. Same tool+args key 3x inside a 6-call window
+/// warns; the 4th occurrence trips.
+#[derive(Debug, Clone)]
+pub struct DoomLoopDetector {
+    window: VecDeque<String>,
+    window_size: usize,
+    warn_at: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoomVerdict {
+    Ok,
+    Warn,
+    Trip,
+}
+
+impl Default for DoomLoopDetector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DoomLoopDetector {
+    pub fn new() -> Self {
+        Self {
+            window: VecDeque::new(),
+            window_size: 6,
+            warn_at: 3,
+        }
+    }
+
+    /// Record one executed (or attempted) call; returns verdict.
+    /// Callers must not execute on `Trip`.
+    pub fn record(&mut self, tool: &str, args_json: &str) -> DoomVerdict {
+        let key = format!("{tool}\0{args_json}");
+        let in_window = self.window.iter().filter(|k| **k == key).count();
+        self.window.push_back(key);
+        while self.window.len() > self.window_size {
+            self.window.pop_front();
+        }
+        if in_window + 1 > self.warn_at {
+            DoomVerdict::Trip
+        } else if in_window + 1 == self.warn_at {
+            DoomVerdict::Warn
+        } else {
+            DoomVerdict::Ok
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1324,5 +1378,16 @@ mod tests {
         assert!((openai.success_rate - 2.0 / 3.0).abs() < 1e-9);
         assert!((openai.provider_error_rate - 1.0 / 3.0).abs() < 1e-9);
         assert!(stats.iter().any(|s| s.provider == "unknown"));
+    }
+
+    #[test]
+    fn doom_loop_detector_oscillation() {
+        let mut d = DoomLoopDetector::new();
+        assert_eq!(d.record("ls", "{}"), DoomVerdict::Ok);
+        assert_eq!(d.record("cd", "{\"p\":\"x\"}"), DoomVerdict::Ok);
+        assert_eq!(d.record("ls", "{}"), DoomVerdict::Ok);
+        assert_eq!(d.record("cd", "{\"p\":\"y\"}"), DoomVerdict::Ok);
+        assert_eq!(d.record("ls", "{}"), DoomVerdict::Warn);
+        assert_eq!(d.record("ls", "{}"), DoomVerdict::Trip);
     }
 }

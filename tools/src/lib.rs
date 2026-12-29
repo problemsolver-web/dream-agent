@@ -1452,34 +1452,28 @@ impl ToolRegistry {
                                 vec![],
                             );
                         }
-                        let la: Vec<&str> = ca.lines().collect();
-                        let lb: Vec<&str> = cb.lines().collect();
-                        let mut diffs = Vec::new();
-                        let max = la.len().max(lb.len());
-                        for i in 0..max {
-                            let x = la.get(i).copied();
-                            let y = lb.get(i).copied();
-                            if x != y {
-                                diffs.push(format!(
-                                    "line {}: {:?} vs {:?}",
-                                    i + 1,
-                                    x.unwrap_or("<missing>"),
-                                    y.unwrap_or("<missing>")
-                                ));
-                            }
-                            if diffs.len() >= 20 {
-                                break;
-                            }
-                        }
+                        // similar (Apache-2.0) unified diff with
+                        // context — replaces naive same-index line
+                        // comparison, which reported every line after
+                        // an insertion as changed.
+                        let diff = similar::TextDiff::from_lines(&ca, &cb);
+                        let changed = diff
+                            .iter_all_changes()
+                            .filter(|c| c.tag() != similar::ChangeTag::Equal)
+                            .count();
+                        let mut unified = diff.unified_diff();
+                        unified.context_radius(3).header(a, b);
+                        let text = unified.to_string();
+                        let capped: String = text.chars().take(8000).collect();
                         ToolResult::ok(
                             format!(
-                                "{} vs {}: {} line(s) differ ({} vs {} lines)\n{}",
+                                "{} vs {}: {} changed line(s) ({} vs {} lines)\n{}",
                                 a,
                                 b,
-                                diffs.len(),
-                                la.len(),
-                                lb.len(),
-                                diffs.join("\n")
+                                changed,
+                                ca.lines().count(),
+                                cb.lines().count(),
+                                capped
                             ),
                             vec![],
                         )
@@ -1669,58 +1663,50 @@ impl ToolRegistry {
         let root = ctx.workspace_root.clone();
         let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
         let mut hits = Vec::new();
-        let mut stack = vec![root.clone()];
         let mut visited = 0usize;
-        // Canonical dirs already walked — a symlink to an ancestor
-        // must not loop the walk forever.
-        let mut seen_dirs: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-        if let Ok(c) = root.canonicalize() {
-            seen_dirs.insert(c);
-        }
-        'walk: while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
+        // ignore crate (ripgrep's walker, MIT OR Unlicense):
+        // gitignore-aware, hidden files skipped, symlinks NOT
+        // followed by the walker. The canonical-escape guard below
+        // stays: a workspace symlink to /etc or ~/.ssh must never
+        // be read (regression-tested).
+        let walker = ignore::WalkBuilder::new(&root)
+            .hidden(true)
+            .git_ignore(true)
+            .git_global(false)
+            .git_exclude(false)
+            .require_git(false)
+            .follow_links(false)
+            .max_depth(Some(12))
+            .build();
+        for entry in walker.flatten() {
+            visited += 1;
+            if visited > 10000 || hits.len() >= 50 {
+                break;
+            }
+            let p = entry.path().to_path_buf();
+            if p == root {
                 continue;
-            };
-            for entry in entries.flatten() {
-                visited += 1;
-                if visited > 2000 {
-                    // m7: the cap stops the whole walk, not just
-                    // this directory — the old `break` only exited
-                    // the inner loop and the outer `while` kept going.
-                    break 'walk;
-                }
-                let p = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') && name != ".gitignore" {
-                    continue;
-                }
-                // M4: resolve symlinks before trusting the path. A
-                // workspace symlink to /etc or ~/.ssh must not be
-                // traversed or read.
-                let mut path = p.clone();
-                if let Ok(meta) = std::fs::symlink_metadata(&p) {
-                    if meta.file_type().is_symlink() {
-                        match p.canonicalize() {
-                            Ok(target) if target.starts_with(&canon_root) => path = target,
-                            _ => continue,
-                        }
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let mut path = p.clone();
+            if let Ok(meta) = std::fs::symlink_metadata(&p) {
+                if meta.file_type().is_symlink() {
+                    match p.canonicalize() {
+                        Ok(target) if target.starts_with(&canon_root) => path = target,
+                        _ => continue,
                     }
                 }
-                if path.is_dir() {
-                    if seen_dirs.insert(path.clone()) {
-                        stack.push(path);
-                    }
-                    continue;
-                }
-                if name.contains(query) {
-                    hits.push(format!("{} (name)", p.display()));
-                } else if let Ok(content) = std::fs::read_to_string(&path) {
+            }
+            if !path.is_file() {
+                continue;
+            }
+            if name.contains(query) {
+                hits.push(format!("{} (name)", p.display()));
+            } else if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= 1_000_000 {
+                if let Ok(content) = std::fs::read_to_string(&path) {
                     if content.contains(query) {
                         hits.push(format!("{} (content)", p.display()));
                     }
-                }
-                if hits.len() >= 50 {
-                    break 'walk;
                 }
             }
         }
@@ -4169,6 +4155,45 @@ mod tests {
         )
         .await;
         assert!(r.output.contains("inside.txt"), "{}", r.output);
+    }
+
+    #[tokio::test]
+    async fn fs_search_respects_gitignore() {
+        // Adoption wave: ignore crate walker must skip gitignored
+        // files (node_modules-style noise) while finding real hits.
+        let (ctx, _dir) = tmp_ctx();
+        let mut p = perms_full(Mode::Autonomous);
+        std::fs::write(ctx.workspace_root.join(".gitignore"), "ignored.txt\n").unwrap();
+        std::fs::write(ctx.workspace_root.join("ignored.txt"), "needle-xyz").unwrap();
+        std::fs::write(ctx.workspace_root.join("kept.txt"), "needle-xyz").unwrap();
+        let r =
+            ToolRegistry::execute("fs_search", &json!({"query": "needle-xyz"}), &ctx, &mut p).await;
+        assert!(r.output.contains("kept.txt"), "{}", r.output);
+        assert!(!r.output.contains("ignored.txt"), "{}", r.output);
+    }
+
+    #[tokio::test]
+    async fn fs_compare_unified_diff_handles_insertion() {
+        // similar diff: one inserted line = 1 changed line, not
+        // every following line (naive index compare's failure).
+        let (ctx, _dir) = tmp_ctx();
+        let mut p = perms_full(Mode::Autonomous);
+        std::fs::write(ctx.workspace_root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(
+            ctx.workspace_root.join("b.txt"),
+            "one\ninserted\ntwo\nthree\n",
+        )
+        .unwrap();
+        let r = ToolRegistry::execute(
+            "fs_compare",
+            &json!({"a": "a.txt", "b": "b.txt"}),
+            &ctx,
+            &mut p,
+        )
+        .await;
+        assert!(r.success, "{}", r.output);
+        assert!(r.output.contains("1 changed line"), "{}", r.output);
+        assert!(r.output.contains("+inserted"), "{}", r.output);
     }
 
     #[tokio::test]
