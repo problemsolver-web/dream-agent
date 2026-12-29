@@ -721,12 +721,12 @@ impl McpSseClient {
         let endpoint = self.endpoint.clone();
         let status_body = tokio::task::spawn_blocking(move || {
             let agent = dream_http::agent_for(&endpoint, 30);
-            let resp = agent
+            let mut resp = agent
                 .post(&endpoint)
-                .set("Content-Type", "application/json")
-                .send_string(&body)?;
-            let status = resp.status();
-            let text = resp.into_string()?;
+                .header("Content-Type", "application/json")
+                .send(&body)?;
+            let status = resp.status().as_u16();
+            let text = resp.body_mut().read_to_string()?;
             Ok::<(u16, String), anyhow::Error>((status, text))
         })
         .await

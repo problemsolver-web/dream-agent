@@ -11,4 +11,4 @@ anyhow.workspace = true
 ureq.workspace = true
 rustls = { version = "0.23", features = ["ring"] }
 rustls-native-certs = "0.8"
-webpki-roots.workspace = true
+webpki-root-certs = "1"

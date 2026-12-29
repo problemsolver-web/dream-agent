@@ -317,21 +317,22 @@ impl Provider for HttpProvider {
         // model calls work in proxied environments too.
         let mut req = dream_http::agent_for(&url, self.timeout_secs).post(&url);
         if let Some((k, v)) = self.auth_header() {
-            req = req.set(&k, &v);
+            req = req.header(&k, &v);
         }
         if self.kind == ProviderKind::Anthropic {
-            req = req.set("anthropic-version", "2023-06-01");
+            req = req.header("anthropic-version", "2023-06-01");
         }
         if self.kind == ProviderKind::OpenRouter {
-            req = req.set("HTTP-Referer", "https://github.com/dream-agent/dream-agent");
-            req = req.set("X-Title", "Dream Agent");
+            req = req.header("HTTP-Referer", "https://github.com/dream-agent/dream-agent");
+            req = req.header("X-Title", "Dream Agent");
         }
-        let resp = req
+        let mut resp = req
             .send_json(body)
             .map_err(|e| anyhow!("{} request failed: {}", self.kind.id(), e))?;
-        let status = resp.status();
+        let status = resp.status().as_u16();
         let text = resp
-            .into_string()
+            .body_mut()
+            .read_to_string()
             .map_err(|e| anyhow!("read response: {}", e))?;
         if !(200..300).contains(&status) {
             return Err(anyhow!(

@@ -1414,7 +1414,8 @@ mod tests {
                 .get(&format!("http://{}/health", addr))
                 .call()
                 .unwrap()
-                .into_string()
+                .body_mut()
+                .read_to_string()
                 .unwrap()
         })
         .await

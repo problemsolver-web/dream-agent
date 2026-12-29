@@ -2801,7 +2801,7 @@ impl ToolRegistry {
         }
         let url_owned = url.to_string();
         // The blocking closure returns a small error type (String), not
-        // the 272-byte ureq::Error, so the JoinHandle stays small.
+        // the large ureq::Error, so the JoinHandle stays small.
         let result = tokio::task::spawn_blocking(move || -> Result<(u16, String), String> {
             Self::fetch_with_redirects(&url_owned, &allowed_domains)
         })
@@ -2910,30 +2910,35 @@ impl ToolRegistry {
                 ));
             }
             match agent.get(&current).call() {
-                Ok(resp) => {
-                    let status = resp.status();
+                Ok(mut resp) => {
+                    let status = resp.status().as_u16();
+                    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                        let Some(loc) =
+                            resp.headers().get("location").and_then(|v| v.to_str().ok())
+                        else {
+                            return Err("redirect without a Location header".to_string());
+                        };
+                        current = parsed
+                            .join(loc)
+                            .map_err(|e| format!("bad redirect target: {}", e))?
+                            .to_string();
+                        continue;
+                    }
+                    if status >= 400 {
+                        return Err(format!("HTTP {}", status));
+                    }
                     // Cap the body before it is truncated for display.
-                    use std::io::Read as _;
-                    let mut buf = Vec::new();
-                    resp.into_reader()
-                        .take(1024 * 1024 + 1)
-                        .read_to_end(&mut buf)
+                    let buf = resp
+                        .body_mut()
+                        .with_config()
+                        .limit(1024 * 1024 + 1)
+                        .read_to_vec()
                         .map_err(|e| e.to_string())?;
                     if buf.len() > 1024 * 1024 {
                         return Err("response exceeds the 1 MiB fetch limit".to_string());
                     }
                     let body = String::from_utf8_lossy(&buf).to_string();
                     return Ok((status, body));
-                }
-                Err(ureq::Error::Status(301 | 302 | 303 | 307 | 308, resp)) => {
-                    let Some(loc) = resp.header("location") else {
-                        return Err("redirect without a Location header".to_string());
-                    };
-                    current = parsed
-                        .join(loc)
-                        .map_err(|e| format!("bad redirect target: {}", e))?
-                        .to_string();
-                    continue;
                 }
                 Err(e) => return Err(e.to_string()),
             }
