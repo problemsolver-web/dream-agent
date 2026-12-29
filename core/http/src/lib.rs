@@ -58,12 +58,20 @@ pub fn validate_http_url(url: &str) -> Result<()> {
 
 const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 
-fn read_body_capped(resp: ureq::Response, url: &str) -> Result<String> {
-    use std::io::Read as _;
-    let mut buf = Vec::new();
-    resp.into_reader()
-        .take(MAX_BODY_BYTES + 1)
-        .read_to_end(&mut buf)
+fn read_body_capped(mut resp: ureq::http::Response<ureq::Body>, url: &str) -> Result<String> {
+    // ureq 3 returns Ok for HTTP error statuses when
+    // http_status_as_error is off (see agent_builder_for); restore
+    // the ureq 2 contract here so callers fall back to curl on
+    // 4xx/5xx instead of treating the error page as content.
+    let status = resp.status().as_u16();
+    if status >= 400 {
+        return Err(anyhow::anyhow!("{} returned HTTP {}", url, status));
+    }
+    let buf = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_BODY_BYTES + 1)
+        .read_to_vec()
         .map_err(|e| anyhow::anyhow!("reading {} failed: {}", url, e))?;
     if buf.len() as u64 > MAX_BODY_BYTES {
         return Err(anyhow::anyhow!(
@@ -76,39 +84,42 @@ fn read_body_capped(resp: ureq::Response, url: &str) -> Result<String> {
         .map_err(|e| anyhow::anyhow!("response from {} was not UTF-8: {}", url, e))
 }
 
-fn tls_config() -> Arc<rustls::ClientConfig> {
-    let mut roots = rustls::RootCertStore::empty();
+fn tls_config() -> ureq::tls::TlsConfig {
     // System roots first (covers intercepting proxies' local CA).
     // rustls-native-certs 0.8 returns a CertificateResult struct,
     // not a Result: certs plus a list of per-cert load errors.
     let native = rustls_native_certs::load_native_certs();
-    for cert in native.certs {
-        let _ = roots.add(cert);
-    }
     if !native.errors.is_empty() {
         log_verbose(&format!(
             "{} native TLS root(s) failed to load; continuing with the rest",
             native.errors.len()
         ));
     }
+    let mut certs: Vec<ureq::tls::Certificate<'static>> = native
+        .certs
+        .iter()
+        .map(|c| ureq::tls::Certificate::from_der(c.as_ref()).to_owned())
+        .collect();
     // Mozilla roots as a fallback, so a machine with an empty or
     // missing system store still works.
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    // Pin ring explicitly: ureq enables aws-lc-rs too, so rustls
-    // cannot pick a process default on its own (it panics if asked
-    // to guess with both features on).
-    // rustls 0.23.49+ deprecates this in favour of aws-lc-rs; ring
-    // is kept deliberately (no aws-lc build dependency). The
+    // webpki-root-certs (DER) rather than webpki-roots (trust
+    // anchors): ureq 3 root config takes certificates, and a
+    // trust anchor cannot be converted back to a certificate.
+    certs.extend(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .map(|c| ureq::tls::Certificate::from_der(c.as_ref()).to_owned()),
+    );
+    // Pin ring explicitly: ureq's default rustls feature enables
+    // aws-lc-rs, so this workspace uses rustls-no-provider and
+    // supplies ring here (no aws-lc build dependency). The
     // provider is still fully supported for TLS 1.2/1.3.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
-    Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .expect("ring supports TLS 1.2/1.3")
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
+        .unversioned_rustls_crypto_provider(Arc::new(provider))
+        .build()
 }
 
 /// Diagnostics are quiet by default: the curl fallback fires on
@@ -129,16 +140,13 @@ fn log_verbose(msg: &str) {
 /// A ureq agent with system TLS roots and proxy support.
 /// `timeout_secs` bounds the whole request.
 pub fn agent(timeout_secs: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .tls_config(tls_config())
-        .build()
+    agent_builder(timeout_secs, 5).build().new_agent()
 }
 
 /// A ureq agent for a specific URL: same as [`agent`], plus the
 /// environment proxy for non-local hosts.
 pub fn agent_for(url: &str, timeout_secs: u64) -> ureq::Agent {
-    agent_builder_for(url, timeout_secs, 5).build()
+    agent_builder_for(url, timeout_secs, 5).build().new_agent()
 }
 
 /// A ureq agent for a specific URL that never follows redirects.
@@ -146,20 +154,35 @@ pub fn agent_for(url: &str, timeout_secs: u64) -> ureq::Agent {
 /// its domain allowlist — follow redirects manually, so an
 /// allowlisted domain cannot 302 to a private host (M6).
 pub fn agent_for_no_redirects(url: &str, timeout_secs: u64) -> ureq::Agent {
-    agent_builder_for(url, timeout_secs, 0).build()
+    agent_builder_for(url, timeout_secs, 0).build().new_agent()
 }
 
-fn agent_builder_for(url: &str, timeout_secs: u64, max_redirects: u32) -> ureq::AgentBuilder {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
+fn agent_builder(
+    timeout_secs: u64,
+    max_redirects: u32,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)))
         .tls_config(tls_config())
-        .redirects(max_redirects);
+        .max_redirects(max_redirects)
+        // Callers check status themselves (manual redirect
+        // validation, provider error bodies); ureq 3 would
+        // otherwise discard the response on 4xx/5xx.
+        .http_status_as_error(false)
+}
+
+fn agent_builder_for(
+    url: &str,
+    timeout_secs: u64,
+    max_redirects: u32,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    let mut builder = agent_builder(timeout_secs, max_redirects);
     if !is_local_host(url) {
         if let Ok(proxy_url) =
             std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy"))
         {
             if let Ok(proxy) = ureq::Proxy::new(&proxy_url) {
-                builder = builder.proxy(proxy);
+                builder = builder.proxy(Some(proxy));
             }
         }
     }
@@ -214,12 +237,12 @@ pub fn post_json(url: &str, body: &serde_json::Value, headers: &[(&str, &str)]) 
 fn native_post_json(url: &str, body: &str, headers: &[(&str, &str)]) -> Result<String> {
     let mut req = agent_for(url, 60)
         .post(url)
-        .set("Content-Type", "application/json");
+        .header("Content-Type", "application/json");
     for (name, value) in headers {
-        req = req.set(name, value);
+        req = req.header(*name, *value);
     }
     let resp = req
-        .send_string(body)
+        .send(body)
         .map_err(|e| anyhow::anyhow!("POST {} failed: {}", url, e))?;
     read_body_capped(resp, url)
 }
@@ -297,9 +320,9 @@ fn native_get_with_headers(
     user_agent: &str,
     headers: &[(&str, &str)],
 ) -> Result<String> {
-    let mut req = agent_for(url, 15).get(url).set("User-Agent", user_agent);
+    let mut req = agent_for(url, 15).get(url).header("User-Agent", user_agent);
     for (name, value) in headers {
-        req = req.set(name, value);
+        req = req.header(*name, *value);
     }
     let resp = req
         .call()
@@ -354,7 +377,7 @@ fn curl_get_with_headers(
 fn native_get(url: &str, user_agent: &str) -> Result<String> {
     let resp = agent_for(url, 15)
         .get(url)
-        .set("User-Agent", user_agent)
+        .header("User-Agent", user_agent)
         .call()
         .map_err(|e| anyhow::anyhow!("GET {} failed: {}", url, e))?;
     read_body_capped(resp, url)
@@ -418,6 +441,38 @@ mod tests {
         // Just proves the TLS config construction does not panic.
         let _agent = agent(5);
         let _agent = agent_for("https://example.com", 5);
+    }
+
+    /// One-shot HTTP server returning a fixed status/body.
+    fn serve_once(status: u16, body: &'static str) -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    #[test]
+    fn http_error_status_is_an_error_not_content() {
+        // ureq 3 returns Ok for 4xx/5xx with http_status_as_error
+        // off; read_body_capped must restore the error contract so
+        // get_string falls back to curl instead of returning the
+        // error page as if it were content.
+        let url = serve_once(404, "not here");
+        let err = native_get(&url, "test").unwrap_err().to_string();
+        assert!(err.contains("404"), "{err}");
+        let url = serve_once(200, "hello");
+        assert_eq!(native_get(&url, "test").unwrap(), "hello");
     }
 
     #[test]

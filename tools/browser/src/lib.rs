@@ -834,11 +834,16 @@ impl BrowserSession {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_str()))
                 .collect();
-            let resp = agent
+            let mut resp = agent
                 .post(&target)
-                .send_form(&refs)
+                .send_form(refs)
                 .map_err(|e| anyhow!("form POST to {} failed: {}", target, e))?;
-            resp.into_string()
+            let status = resp.status().as_u16();
+            if status >= 400 {
+                return Err(anyhow!("form POST to {} returned HTTP {}", target, status));
+            }
+            resp.body_mut()
+                .read_to_string()
                 .map_err(|e| anyhow!("reading form response failed: {}", e))?
         } else {
             let query = pairs

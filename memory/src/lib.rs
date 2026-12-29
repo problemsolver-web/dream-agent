@@ -719,11 +719,14 @@ impl MemoryStore {
     /// model. Short timeout — this runs on localhost.
     pub fn ollama_embedding_model() -> Option<String> {
         let agent = dream_http::agent_for(Self::OLLAMA_URL, 2);
-        let resp = agent
+        let mut resp = agent
             .get(&format!("{}/api/tags", Self::OLLAMA_URL))
             .call()
             .ok()?;
-        let text = resp.into_string().ok()?;
+        if resp.status().as_u16() >= 400 {
+            return None;
+        }
+        let text = resp.body_mut().read_to_string().ok()?;
         let value: serde_json::Value = serde_json::from_str(&text).ok()?;
         let models = value["models"].as_array()?;
         let names: Vec<String> = models
@@ -748,10 +751,14 @@ impl MemoryStore {
 
     fn embed_ollama(model: &str, text: &str) -> Result<Vec<f32>> {
         let agent = dream_http::agent_for(Self::OLLAMA_URL, 30);
-        let resp = agent
+        let mut resp = agent
             .post(&format!("{}/api/embeddings", Self::OLLAMA_URL))
             .send_json(serde_json::json!({"model": model, "prompt": text}))?;
-        let body: serde_json::Value = resp.into_json()?;
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            return Err(anyhow::anyhow!("Ollama embeddings returned HTTP {status}"));
+        }
+        let body: serde_json::Value = resp.body_mut().read_json()?;
         let embedding = body["embedding"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("Ollama returned no embedding"))?;
