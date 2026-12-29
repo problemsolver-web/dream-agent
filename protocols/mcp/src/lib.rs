@@ -1079,7 +1079,7 @@ mod tests {
         assert_eq!(
             observe.len(),
             9,
-            "read-only tool count changed; update docs/SECURITY.md"
+            "read-only tool count changed; update SECURITY.md"
         );
         assert!(observe.iter().any(|t| t.name == "fs_read"));
         assert!(observe.iter().any(|t| t.name == "calculator"));
