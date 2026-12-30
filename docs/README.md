@@ -1,4 +1,4 @@
-# Documentation — Dream Agent 1.0.0
+# Documentation — Dream Agent 1.0.1
 
 Everything in `docs/`. Start with
 [GETTING-STARTED.md](GETTING-STARTED.md) if you are new, or the

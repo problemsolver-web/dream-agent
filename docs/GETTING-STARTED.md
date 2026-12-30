@@ -1,8 +1,8 @@
-# Getting started — Dream Agent 1.0.0
+# Getting started — Dream Agent 1.0.1
 
 From zero to your first `dream run` in about ten minutes. You need
 a Linux or macOS machine with a terminal. Windows is not tested
-in 1.0.0 — see [the honest limits](#honest-limits) at the end.
+in 1.0.1 — see [the honest limits](#honest-limits) at the end.
 
 ## 1. Install Rust
 
@@ -17,12 +17,13 @@ rustc --version
 
 ## 2. Get Dream Agent
 
-There is no public remote or published release artifact yet at
-1.0.0 time — the project is built from a source checkout (for
-example, the `dream-agent-1.0.0.zip` source archive). Enter the
-checkout directory:
+This guide builds the project from a source checkout. (Unsigned
+binaries are on the
+[releases page](https://github.com/problemsolver-web/dream-agent/releases).)
+Clone the repository and enter it:
 
 ```bash
+git clone https://github.com/problemsolver-web/dream-agent.git
 cd dream-agent
 ```
 
@@ -62,7 +63,7 @@ as information, not failures: Dream Agent works without them,
 with less capability.
 
 ```text
-Dream Agent 1.0.0 — doctor
+Dream Agent 1.0.1 — doctor
   [ok  ] Rust toolchain: rustc 1.100.1 (…)
   [ok  ] Cargo build tool: cargo (…)
   [ok  ] Git: git (…)
@@ -88,7 +89,7 @@ dream run "Create a file with a hello message" --mode autonomous
 You should see a run report like this:
 
 ```text
-Dream Agent 1.0.0 — mode: autonomous — workspace: ~/dream-work
+Dream Agent 1.0.1 — mode: autonomous — workspace: ~/dream-work
 Providers (fallback order): demo
 === Run report ===
 status: Completed
@@ -173,7 +174,8 @@ See [SECURITY.md](../SECURITY.md).
 
 ## Honest limits
 
-- Linux only in 1.0.0. No Windows/macOS testing; the desktop app
+- Tested on Linux only. Release binaries exist for Windows and
+  macOS, but nobody has tested them there yet; the desktop app
   is a scaffold that has never been compiled here.
 - No hosted cloud: "remote" means another `dream serve` you run
   yourself. No Gmail/Calendar/GitHub/Slack integrations.

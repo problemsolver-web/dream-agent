@@ -3,7 +3,7 @@
 We do not attempt to implement all 20 systems simultaneously. That
 would create an enormous, fragile project. We build in phases.
 
-## Phase 1 — Core foundation ✅ (v0.1.0, this release)
+## Phase 1 — Core foundation ✅ (v0.1.0)
 
 - Rust workspace monorepo (16 crates)
 - Multi-model provider system (11 adapters + demo + fallback)
@@ -96,7 +96,7 @@ would create an enormous, fragile project. We build in phases.
   chromium / wmctrl / scrot / xclip / tesseract); no Windows/macOS
   testing; no security audit; no benchmarks run
 
-## Phase 5 — Extensibility ✅ (v0.5.0, this release)
+## Phase 5 — Extensibility ✅ (v0.5.0)
 
 - Real Lua execution (`runtimes/lua`, mlua): sandboxed Lua 5.4,
   dangerous globals removed, 32 MiB memory + 2,000,000-instruction
@@ -125,7 +125,7 @@ would create an enormous, fragile project. We build in phases.
   otherwise TF-IDF vectors with cosine similarity, stored in
   SQLite, mode labelled honestly on every hit — done
 
-## Phase 6 — User experience ✅ (v0.6.0, this release)
+## Phase 6 — User experience ✅ (v0.6.0)
 
 - Web dashboard (`protocols/api/dashboard.html`, served at `GET /`):
   Home / Run a goal / Sessions / Memory explorer / Tools / Skills /
@@ -189,7 +189,7 @@ would create an enormous, fragile project. We build in phases.
   `Dockerfile` (builds and runs `dream serve`; **not** built in
   this VM — no Docker there — and never pushed to a registry),
   `.github/workflows/ci.yml` (test/fmt/clippy) and `release.yml`
-  (release binaries; never run on GitHub — no remote exists).
+  (release binaries; at 1.0.0 neither had run on GitHub yet).
 - Release — done: `docs/RELEASE-CHECKLIST-1.0.md`,
   `docs/RELEASE-NOTES-1.0.md`, CHANGELOG 1.0.0 entry.
 - Community — done: skill + plugin contribution templates,
@@ -207,12 +207,13 @@ would create an enormous, fragile project. We build in phases.
 
 ## What is next (post-1.0)
 
-All 8 phases are done. Future work goes on a post-1.0 roadmap:
-a published repository and release artifacts, release signing,
+All 8 phases are done. The repository is public, and v1.0.1 was
+published on 2026-12-26 with unsigned binaries for Linux, macOS
+and Windows. Still open on the post-1.0 roadmap: release signing,
 Windows/macOS testing and a compiled desktop app, real
 integrations (ten reliable ones before a hundred unreliable
 ones), prompt-injection scanning of tool outputs, and an online
-skill/plugin store. None of that is claimed in 1.0.0.
+skill/plugin store. None of that is claimed in 1.0.1.
 
 ## Differentiators we are building toward
 
